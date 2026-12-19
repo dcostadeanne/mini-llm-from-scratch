@@ -87,10 +87,10 @@ Use the sidebar to change:
 
 | Metric | Value |
 |---|---|
-| Starting loss (random guessing) | ~4.17 (ln 65) |
-| Final train loss | _fill in_ |
-| Final validation loss | _fill in_ |
-| Validation perplexity | _fill in_ |
+| Starting loss (random guessing) | ~4.30 (ln 65) |
+| Final train loss | 1.30 |
+| Final validation loss | 1.53 |
+| Validation perplexity | 4.6 |
 
 Watch the gap between train and validation loss: a widening gap means overfitting.
 
