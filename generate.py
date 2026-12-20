@@ -1,24 +1,35 @@
 import torch
-from model import MiniGPT, Config
+from tokenizers import Tokenizer
 
-def load(path="model.pt", device="cpu"):
-    ckpt = torch.load(path, map_location=device)
-    cfg = Config()
-    cfg.__dict__.update(ckpt["cfg"])
+from model import Config, MiniGPT
+
+EOT = "<|endoftext|>"
+
+
+def load(model_path="model.pt", tok_path="tokenizer.json", device="cpu"):
+    ckpt = torch.load(model_path, map_location=device)
+    cfg = Config(**ckpt["cfg"])
     model = MiniGPT(cfg).to(device)
-    model.load_state_dict(ckpt["model"])
+    model.load_state_dict(ckpt["model"])   # half-precision weights are converted to float32 here
     model.eval()
-    chars = ckpt["chars"]
-    stoi = {c: i for i, c in enumerate(chars)}
-    itos = {i: c for c, i in stoi.items()}
-    return model, stoi, itos
+    tok = Tokenizer.from_file(tok_path)
+    return model, tok
 
-def complete(model, stoi, itos, prompt, n=300, temperature=0.8, top_k=40, device="cpu"):
-    prompt = "".join(c for c in prompt if c in stoi) or "\n"   # drop unknown chars
-    idx = torch.tensor([[stoi[c] for c in prompt]], device=device)
-    out = model.generate(idx, n, temperature, top_k)[0].tolist()
-    return "".join(itos[i] for i in out)
+
+def complete(model, tok, prompt, max_new_tokens=200, temperature=0.8, top_k=40, device="cpu"):
+    eot_id = tok.token_to_id(EOT)
+    ids = tok.encode(prompt).ids or [eot_id]          # an empty prompt starts a fresh story
+    idx = torch.tensor([ids], device=device)
+    out = model.generate(idx, max_new_tokens, temperature, top_k)[0].tolist()
+    new = out[len(ids):]
+    if eot_id in new:                                 # stop when the model ends the story
+        new = new[:new.index(eot_id)]
+    return tok.decode(ids + new)
+
 
 if __name__ == "__main__":
-    model, stoi, itos = load()
-    print(complete(model, stoi, itos, "ROMEO:"))
+    model, tok = load()
+    for t in (0.5, 0.8, 1.1):
+        print(f"--- temperature {t} ---")
+        print(complete(model, tok, "Once upon a time", max_new_tokens=150, temperature=t))
+        print()

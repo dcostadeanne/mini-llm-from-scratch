@@ -31,3 +31,6 @@ Thumbs.db
 build/
 dist/
 *.egg-info/
+
+# large generated data files (recreate with prepare_data.py)
+data/*.bin

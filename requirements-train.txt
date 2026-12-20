@@ -1,0 +1,6 @@
+# Only needed for data preparation and training (Colab already has torch).
+# tokenizers 1.0 removed the training API used by prepare_data.py, so stay below 1.0.
+datasets
+tokenizers>=0.21,<1.0
+numpy
+matplotlib

@@ -1,49 +1,46 @@
+from dataclasses import dataclass
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 
+@dataclass
 class Config:
-    vocab_size = 65
-    block_size = 128     # context length: how many tokens the model sees
-    n_embd = 256         # vector size per token
-    n_head = 4           # attention heads
-    n_layer = 4          # number of Transformer blocks
-    dropout = 0.1
+    vocab_size: int = 4096   # overwritten with the real tokenizer size in train.py
+    block_size: int = 256    # context length (tokens the model can see)
+    n_embd: int = 384        # size of each token vector
+    n_head: int = 6          # attention heads
+    n_layer: int = 6         # Transformer blocks
+    dropout: float = 0.1
 
 
-class Head(nn.Module):
-    """One head of causal self-attention."""
-    def __init__(self, cfg, head_size):
+class CausalSelfAttention(nn.Module):
+    """All heads computed at once (faster than looping over separate heads)."""
+
+    def __init__(self, cfg):
         super().__init__()
-        self.key = nn.Linear(cfg.n_embd, head_size, bias=False)
-        self.query = nn.Linear(cfg.n_embd, head_size, bias=False)
-        self.value = nn.Linear(cfg.n_embd, head_size, bias=False)
-        self.register_buffer("tril", torch.tril(torch.ones(cfg.block_size, cfg.block_size)))
-        self.dropout = nn.Dropout(cfg.dropout)
+        assert cfg.n_embd % cfg.n_head == 0
+        self.n_head = cfg.n_head
+        self.qkv = nn.Linear(cfg.n_embd, 3 * cfg.n_embd, bias=False)  # Q, K, V in one layer
+        self.proj = nn.Linear(cfg.n_embd, cfg.n_embd, bias=False)
+        self.dropout = cfg.dropout
+        self.resid_drop = nn.Dropout(cfg.dropout)
 
     def forward(self, x):
         B, T, C = x.shape
-        k, q, v = self.key(x), self.query(x), self.value(x)
-        # attention scores: how much does each token care about each other token?
-        wei = q @ k.transpose(-2, -1) * (k.shape[-1] ** -0.5)
-        wei = wei.masked_fill(self.tril[:T, :T] == 0, float("-inf"))  # hide the future
-        wei = F.softmax(wei, dim=-1)
-        wei = self.dropout(wei)
-        return wei @ v
-
-
-class MultiHeadAttention(nn.Module):
-    def __init__(self, cfg):
-        super().__init__()
-        head_size = cfg.n_embd // cfg.n_head
-        self.heads = nn.ModuleList([Head(cfg, head_size) for _ in range(cfg.n_head)])
-        self.proj = nn.Linear(cfg.n_embd, cfg.n_embd)
-        self.dropout = nn.Dropout(cfg.dropout)
-
-    def forward(self, x):
-        out = torch.cat([h(x) for h in self.heads], dim=-1)
-        return self.dropout(self.proj(out))
+        q, k, v = self.qkv(x).split(C, dim=2)
+        # reshape to (batch, heads, time, head_size)
+        q = q.view(B, T, self.n_head, C // self.n_head).transpose(1, 2)
+        k = k.view(B, T, self.n_head, C // self.n_head).transpose(1, 2)
+        v = v.view(B, T, self.n_head, C // self.n_head).transpose(1, 2)
+        # fused, memory-efficient attention with the causal mask built in
+        y = F.scaled_dot_product_attention(
+            q, k, v, is_causal=True,
+            dropout_p=self.dropout if self.training else 0.0,
+        )
+        y = y.transpose(1, 2).contiguous().view(B, T, C)
+        return self.resid_drop(self.proj(y))
 
 
 class FeedForward(nn.Module):
@@ -64,12 +61,12 @@ class Block(nn.Module):
     def __init__(self, cfg):
         super().__init__()
         self.ln1 = nn.LayerNorm(cfg.n_embd)
-        self.attn = MultiHeadAttention(cfg)
+        self.attn = CausalSelfAttention(cfg)
         self.ln2 = nn.LayerNorm(cfg.n_embd)
         self.ffwd = FeedForward(cfg)
 
     def forward(self, x):
-        x = x + self.attn(self.ln1(x))   # residual connection
+        x = x + self.attn(self.ln1(x))
         x = x + self.ffwd(self.ln2(x))
         return x
 
@@ -80,15 +77,30 @@ class MiniGPT(nn.Module):
         self.cfg = cfg
         self.tok_emb = nn.Embedding(cfg.vocab_size, cfg.n_embd)
         self.pos_emb = nn.Embedding(cfg.block_size, cfg.n_embd)
+        self.drop = nn.Dropout(cfg.dropout)
         self.blocks = nn.Sequential(*[Block(cfg) for _ in range(cfg.n_layer)])
         self.ln_f = nn.LayerNorm(cfg.n_embd)
-        self.head = nn.Linear(cfg.n_embd, cfg.vocab_size)
+        self.head = nn.Linear(cfg.n_embd, cfg.vocab_size, bias=False)
+
+        self.apply(self._init_weights)
+        # weight tying: the output layer reuses the embedding matrix (fewer parameters)
+        self.head.weight = self.tok_emb.weight
+
+    @staticmethod
+    def _init_weights(m):
+        if isinstance(m, nn.Linear):
+            nn.init.normal_(m.weight, mean=0.0, std=0.02)
+            if m.bias is not None:
+                nn.init.zeros_(m.bias)
+        elif isinstance(m, nn.Embedding):
+            nn.init.normal_(m.weight, mean=0.0, std=0.02)
 
     def forward(self, idx, targets=None):
         B, T = idx.shape
-        x = self.tok_emb(idx) + self.pos_emb(torch.arange(T, device=idx.device))
+        pos = torch.arange(T, device=idx.device)
+        x = self.drop(self.tok_emb(idx) + self.pos_emb(pos))
         x = self.blocks(x)
-        logits = self.head(self.ln_f(x))          # (B, T, vocab_size)
+        logits = self.head(self.ln_f(x))
 
         loss = None
         if targets is not None:
@@ -98,13 +110,13 @@ class MiniGPT(nn.Module):
     @torch.no_grad()
     def generate(self, idx, max_new_tokens, temperature=1.0, top_k=None):
         for _ in range(max_new_tokens):
-            idx_cond = idx[:, -self.cfg.block_size:]       # crop to context window
+            idx_cond = idx[:, -self.cfg.block_size:]
             logits, _ = self(idx_cond)
-            logits = logits[:, -1, :] / temperature         # only the last position
+            logits = logits[:, -1, :] / max(temperature, 1e-5)
             if top_k is not None:
-                v, _ = torch.topk(logits, top_k)
+                v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
                 logits[logits < v[:, [-1]]] = float("-inf")
             probs = F.softmax(logits, dim=-1)
-            next_id = torch.multinomial(probs, num_samples=1)  # sample
+            next_id = torch.multinomial(probs, num_samples=1)
             idx = torch.cat([idx, next_id], dim=1)
         return idx
