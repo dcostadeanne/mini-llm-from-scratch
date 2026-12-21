@@ -27,6 +27,7 @@ Byte-level BPE tokenizer trained on the dataset (no unknown tokens)
 Training with learning-rate warmup and cosine decay, gradient clipping, mixed precision and best-checkpoint saving
 Text generation with temperature and top-k sampling, stopping at the end-of-story token
 Streamlit web app with example prompts and adjustable sampling settings
+
 Project Structure
 mini-llm/
 ├── prepare_data.py        # downloads TinyStories, trains the BPE tokenizer, writes token files
