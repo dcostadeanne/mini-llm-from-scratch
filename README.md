@@ -1,140 +1,125 @@
-# 🤖 Mini LLM: A GPT-style Language Model Built From Scratch
+📖 Mini LLM: A GPT Built From Scratch
 
-A small character-level GPT (decoder-only Transformer) built with **PyTorch**, trained on Tiny Shakespeare, and deployed as an interactive **Streamlit** web app.
+A small GPT-style language model (decoder-only Transformer) written from scratch in PyTorch, trained on the TinyStories dataset with a custom BPE tokenizer (Hugging Face tokenizers), and deployed as an interactive Streamlit app.
 
-> Built for learning: every component (attention, embeddings, training loop, text generation) is written by hand, with no pretrained weights.
+Live demo: *Streamlit app link*
 
-**Live demo:** _add your Streamlit app link here_
+Built for learning: the attention mechanism, training loop and text generation are all written by hand. No pretrained weights are used.
 
----
+Version History
+	v1: Shakespeare	v2: TinyStories (current)
+Tokenizer	Character-level (65 tokens)	BPE, 4,096-token vocabulary
+Data	Tiny Shakespeare (~1 MB)	100k TinyStories stories (~20M+ tokens)
+Parameters	3.22M	~12M
+Context length	128	256
+Layers / heads / embedding	4 / 4 / 256	6 / 6 / 384
+Training steps	5,000	5,000
+Training setup	Basic AdamW	LR warmup + cosine decay, gradient clipping, mixed precision
+Final train loss	1.306	1.76
+Final validation loss	1.533	1.79
+Output quality	Shakespeare-like words, many typos	describe after testing
 
-## Features
+Losses are not directly comparable between versions: v1 predicts characters, v2 predicts BPE tokens. Compare the generated samples instead.
 
-- Transformer implemented from scratch (multi-head causal self-attention, feed-forward blocks, residual connections, LayerNorm)
-- Character-level tokenizer
-- Training loop with train/validation evaluation and perplexity
-- Text generation with **temperature** and **top-k** sampling
-- Streamlit UI to prompt the model and tune sampling settings
-
-## Project Structure
-
-```
+Features
+Transformer from scratch: multi-head causal self-attention, feed-forward blocks, residual connections, LayerNorm, weight tying
+Byte-level BPE tokenizer trained on the dataset (no unknown tokens)
+Training with learning-rate warmup and cosine decay, gradient clipping, mixed precision and best-checkpoint saving
+Text generation with temperature and top-k sampling, stopping at the end-of-story token
+Streamlit web app with example prompts and adjustable sampling settings
+Project Structure
 mini-llm/
-├── data/
-│   └── input.txt        # training text (Tiny Shakespeare)
-├── model.py             # Transformer architecture (MiniGPT)
-├── train.py             # training loop, saves model.pt
-├── generate.py          # model loading + text generation helpers
-├── app.py               # Streamlit web app
-├── model.pt             # trained weights (created by train.py)
-├── requirements.txt
+├── prepare_data.py        # downloads TinyStories, trains the BPE tokenizer, writes token files
+├── model.py               # Transformer architecture (MiniGPT)
+├── train.py               # training loop, saves model.pt and loss_curve.png
+├── generate.py            # model loading and text generation helpers
+├── app.py                 # Streamlit app
+├── tokenizer.json         # trained BPE tokenizer
+├── model.pt               # trained weights (fp16 to keep the file small)
+├── requirements.txt       # for running the app / deployment
+├── requirements-train.txt # extra packages for data prep and training
 └── README.md
-```
-
-## Model Architecture
-
-| Setting | Value |
-|---|---|
-| Type | Decoder-only Transformer (GPT-style) |
-| Tokenizer | Character-level |
-| Context length (`block_size`) | 128 |
-| Embedding size (`n_embd`) | 256 |
-| Attention heads (`n_head`) | 4 |
-| Layers (`n_layer`) | 4 |
-| Dropout | 0.1 |
-| Optimizer | AdamW (lr = 3e-4) |
-
-**How it works:** the model reads a sequence of characters and learns to predict the next one. Self-attention lets each character look at earlier characters (a causal mask hides the future), and stacking several attention + feed-forward blocks lets it learn spelling, structure and style.
-
-## Setup
-
-```bash
-git clone https://github.com/<your-username>/mini-llm.git
-cd mini-llm
+How It Works
+Tokenize: BPE merges frequent character pairs into subwords, so text becomes short sequences of integers.
+Embed: each token ID becomes a learnable vector, plus a position vector.
+Transformer blocks: self-attention lets each token look at earlier tokens (a causal mask hides the future), then a feed-forward network processes the result.
+Predict: the output layer scores every token in the vocabulary; softmax turns scores into probabilities for the next token.
+Train: minimize cross-entropy loss with AdamW. Backpropagation computes how to adjust each weight.
+Generate: sample one token at a time, feeding each choice back in.
+Setup
+bash
+git clone https://github.com/<your-username>/<your-repo>.git
+cd <your-repo>
 python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
+source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-```
-
-## Training
-
-Training is much faster on a GPU. The easiest free option is Google Colab (Runtime → Change runtime type → T4 GPU).
-
-```bash
-python train.py
-```
-
-This prints train/validation loss and perplexity every 250 steps and saves the trained weights to `model.pt`.
-
-## Generating Text
-
-```bash
+Training (Google Colab recommended)
+Open Colab, then Runtime → Change runtime type → T4 GPU
+Run:
+python
+!git clone https://github.com/<your-username>/<your-repo>.git
+%cd <your-repo>
+!pip install -q -r requirements-train.txt
+!python prepare_data.py     # ~5 min: builds tokenizer.json, data/train.bin, data/val.bin
+!python train.py            # saves model.pt (best validation loss)
+Download model.pt and tokenizer.json, place them in the project folder.
+Generating Text
+bash
 python generate.py
-```
-
-## Running the App
-
-```bash
+Running the App
+bash
 streamlit run app.py
-```
 
-Use the sidebar to change:
-- **Temperature**: low is safer and more repetitive, high is more creative and chaotic
-- **Top-k**: sample only from the k most likely characters
-- **Length**: number of characters to generate
+Sidebar controls:
 
-## Evaluation
+Temperature: low is safer and more repetitive, high is more creative and chaotic
+Top-k: sample only from the k most likely tokens
+Tokens to generate: output length
+Evaluation
 
-| Metric | Value |
-|---|---|
-| Starting loss (random guessing) | ~4.30 (ln 65) |
-| Final train loss | 1.30 |
-| Final validation loss | 1.53 |
-| Validation perplexity | 4.6 |
+Add your loss curve after training:
 
-Watch the gap between train and validation loss: a widening gap means overfitting.
+Training curve
 
-## Deployment
+Metric	Value
+Train loss	1.76
+Validation loss	1.79
+Parameters	~12M
 
-The app is deployed on **Streamlit Community Cloud**:
+A growing gap between train and validation loss means overfitting.
 
-1. Push the repo (including `model.pt`) to GitHub
-2. Go to [share.streamlit.io](https://share.streamlit.io) and click **New app**
-3. Select the repo, branch and `app.py`, then click **Deploy**
+Sample output
+Prompt: Once upon a time
+Once upon a time, there was a little boy named Timmy. Timmy loved playing with his toy boat, especially his duck friend. They would always have fun together and have lots of fun.
 
-## Key Concepts
+One day, Timmy's mom asked him to clean up his toys, but Timmy didn't want to clean up. He said, "I don't want to clean up my toys and I don't want to clean up."
 
-| Term | Meaning |
-|---|---|
-| Token | A unit of text (here, one character) |
-| Embedding | A learnable vector that represents a token |
-| Self-attention | Lets each token weigh how relevant earlier tokens are |
-| Loss | How wrong the next-token predictions are (cross-entropy) |
-| Perplexity | `exp(loss)`; roughly how many options the model is torn between |
-| Temperature / top-k | Controls for randomness when sampling |
+His mom replied, "It's okay, Timmy. We can clean up the toys and clean them up together. What matters, we can still have fun with your little fish friend."
 
-## Limitations
+Timmy thought about it and realized that he could make his own toy boat even better. He was happy and grateful that he could clean up his toys. From that day on, Timmy always cleaned up his toys and was happy that he could clean up.
 
-- Character-level and tiny, so output resembles Shakespeare in style but is often nonsensical
-- Only trained on about 1 MB of text
-- Not a chatbot: it continues text rather than following instructions
+Deployment
 
-## Future Improvements
+Deployed on Streamlit Community Cloud: push the repo (with model.pt and tokenizer.json) to GitHub, then choose the repo and app.py at share.streamlit.io.
 
-- [ ] BPE tokenizer (Hugging Face `tokenizers`)
-- [ ] Larger dataset (e.g. TinyStories)
-- [ ] LR warmup and cosine decay, gradient clipping, mixed precision
-- [ ] Fine-tune a pretrained model (GPT-2) with Hugging Face `transformers`
-- [ ] Instruction tuning for chat-style behavior
+Limitations
+Tiny model (~12M parameters) trained on a small slice of data, so stories can drift or repeat
+Vocabulary and style are limited to simple children's stories
+A text-continuation model, not an instruction-following chatbot
+Future Improvements
+[ ] Train on more stories (300k+) and for more steps
+[ ] Fine-tune a pretrained model (e.g. GPT-2) with Hugging Face transformers
+[ ] Instruction tuning for chat-style behavior
+[ ] Publish weights to the Hugging Face Hub
+[ ] Add quantitative evaluation beyond loss
+Tech Stack
 
-## Tech Stack
+Python · PyTorch · NumPy · Hugging Face (datasets, tokenizers) · Streamlit · Google Colab · VS Code
 
-Python · PyTorch · NumPy · Streamlit · Hugging Face · VS Code · Google Colab
+Acknowledgements
 
-## Acknowledgements
+Inspired by Andrej Karpathy's Let's build GPT and nanoGPT. Data: TinyStories (Eldan & Li, 2023).
 
-Inspired by Andrej Karpathy's *Let's build GPT* and nanoGPT. Dataset: Tiny Shakespeare.
-
-## License
+License
 
 MIT
