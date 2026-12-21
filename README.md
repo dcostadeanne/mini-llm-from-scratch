@@ -2,7 +2,7 @@
 
 A small GPT-style language model (decoder-only Transformer) written from scratch in PyTorch, trained on the TinyStories dataset with a custom BPE tokenizer (Hugging Face tokenizers), and deployed as an interactive Streamlit app.
 
-Live demo: *Streamlit app link*
+Live demo: https://mini-llm-from-scratch.streamlit.app/
 
 Built for learning: the attention mechanism, training loop and text generation are all written by hand. No pretrained weights are used.
 
